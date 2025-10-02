@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sentiment Analysis Tool</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .spinner {
+            border-top-color: transparent;
+            width: 1rem;
+            height: 1rem;
+            border-radius: 50%;
+            border: 2px solid #fff;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+    </style>
+</head>
+<body class="antialiased text-gray-800">
+
+    <!-- Main Container -->
+    <div class="container mx-auto p-4 md:p-8 max-w-4xl">
+        <header class="mb-8 text-center">
+            <h1 class="text-4xl font-bold text-gray-800">Meeting Notes Sentiment Analysis</h1>
+            <p class="text-lg text-gray-600 mt-2">Paste your text below to analyze its sentiment and get a summary.</p>
+        </header>
+
+        <main class="bg-white p-8 rounded-2xl shadow-lg space-y-6">
+            <div>
+                <label for="text-input" class="block text-lg font-semibold text-gray-700 mb-2">Enter Text for Analysis</label>
+                <textarea id="text-input" rows="10" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition" placeholder="Paste your meeting notes, customer feedback, or any other text here..."></textarea>
+            </div>
+            
+            <div class="text-center">
+                <button id="analyze-btn" class="w-full md:w-auto bg-blue-600 text-white font-semibold py-3 px-8 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition duration-300 flex items-center justify-center mx-auto">
+                    <span id="btn-text">Analyze Sentiment</span>
+                    <div id="loading-spinner" class="spinner ml-2 hidden"></div>
+                </button>
+            </div>
+
+            <!-- Results Section -->
+            <div id="results-container" class="pt-6 border-t border-gray-200 hidden">
+                 <h2 class="text-2xl font-semibold mb-4 text-center">Analysis Results</h2>
+                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-center mb-6">
+                    <div id="sentiment-card" class="p-4 rounded-lg">
+                        <h3 class="text-sm font-medium uppercase text-gray-500">Overall Sentiment</h3>
+                        <p id="sentiment-result" class="text-3xl font-bold"></p>
+                    </div>
+                     <div class="p-4 rounded-lg bg-gray-50 col-span-1 md:col-span-2">
+                        <h3 class="text-sm font-medium uppercase text-gray-500 text-left">Confidence Score</h3>
+                        <div class="w-full bg-gray-200 rounded-full h-4 mt-2">
+                          <div id="confidence-bar" class="h-4 rounded-full" style="width: 0%;"></div>
+                        </div>
+                         <p id="confidence-text" class="text-xs text-gray-500 mt-1 text-right"></p>
+                    </div>
+                 </div>
+                 <div class="bg-gray-50 p-6 rounded-lg">
+                    <h3 class="text-lg font-semibold mb-2">Summary</h3>
+                    <p id="summary-result" class="text-gray-700 whitespace-pre-wrap"></p>
+                 </div>
+            </div>
+             <!-- Error Message -->
+            <div id="error-container" class="pt-6 text-center hidden">
+                <p class="text-red-600 bg-red-50 p-4 rounded-lg"></p>
+            </div>
+        </main>
+    </div>
+
+    <script type="module">
+        /**
+         * @file Manages the front-end logic for the Sentiment Analysis Tool.
+         * Fetches user input, calls the Gemini API for analysis, and displays the results.
+         */
+
+        // Grab references to the DOM elements we'll need to interact with.
+        const textInput = document.getElementById('text-input');
+        const analyzeBtn = document.getElementById('analyze-btn');
+        const btnText = document.getElementById('btn-text');
+        const loadingSpinner = document.getElementById('loading-spinner');
+        const resultsContainer = document.getElementById('results-container');
+        const errorContainer = document.getElementById('error-container');
+        
+        // Elements within the results container
+        const sentimentCard = document.getElementById('sentiment-card');
+        const sentimentResult = document.getElementById('sentiment-result');
+        const summaryResult = document.getElementById('summary-result');
+        const confidenceBar = document.getElementById('confidence-bar');
+        const confidenceText = document.getElementById('confidence-text');
+
+        // --- IMPORTANT ---
+        // The API key is provided by the execution environment, so it's blank by default.
+        // To run this on your local machine, you must get your own free API key.
+        // 1. Go to Google AI Studio: https://makersuite.google.com/app/apikey
+        // 2. Click "Create API key" and copy the key.
+        // 3. Paste your key between the quotes below.
+        const apiKey = "AIzaSyCcVbQGEf5e2aQJ0REXrwpwuNkjnFWlVCo"; 
+        const GEMINI_API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+
+        // Simple helper functions for managing UI state.
+        const setLoading = (isLoading) => {
+            analyzeBtn.disabled = isLoading;
+            btnText.classList.toggle('hidden', isLoading);
+            loadingSpinner.classList.toggle('hidden', !isLoading);
+        };
+        const showError = (message) => {
+            errorContainer.querySelector('p').textContent = message;
+            errorContainer.classList.remove('hidden');
+        };
+        const hideError = () => {
+            errorContainer.classList.add('hidden');
+        };
+
+        /**
+         * Main handler for the "Analyze" button click.
+         * It orchestrates the process of getting input, calling the API, and showing results.
+         */
+        const handleAnalysis = async () => {
+            const inputText = textInput.value.trim();
+            if (!inputText) {
+                showError("Please enter some text before analyzing.");
+                return;
+            }
+
+            setLoading(true);
+            hideError();
+            resultsContainer.classList.add('hidden'); // Hide old results
+
+            try {
+                const analysis = await callGeminiForAnalysis(inputText);
+                displayResults(analysis);
+            } catch (error) {
+                // Log the technical error for debugging, but show a user-friendly message.
+                console.error("Analysis failed:", error);
+                showError(`An error occurred: ${error.message}. Please try again.`);
+            } finally {
+                // Always make sure the button is usable again, even if an error occurred.
+                setLoading(false);
+            }
+        };
+
+        /**
+         * Sends the user's text to the Gemini API and asks for a structured analysis.
+         * @param {string} text - The text to be analyzed.
+         * @returns {Promise<object>} - A promise that resolves to the parsed JSON analysis.
+         */
+        const callGeminiForAnalysis = async (text) => {
+             const systemPrompt = `
+                You are an expert sentiment analysis model. Please analyze the following text.
+                Your response must be a single, valid JSON object with three specific fields:
+                1. "sentiment": Must be one of "Positive", "Negative", or "Neutral".
+                2. "confidence": A float between 0.0 and 1.0.
+                3. "summary": A brief, one-to-two sentence summary of the text's main points.
+            `;
+
+            const payload = {
+                contents: [{ parts: [{ text: `Here is the text to analyze: "${text}"` }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: { responseMimeType: "application/json" },
+            };
+            
+            const response = await fetch(GEMINI_API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                // Provide a more specific error if the API call itself fails.
+                throw new Error(`API request failed with status ${response.status}`);
+            }
+
+            const result = await response.json();
+            
+            // It's good practice to make sure the response has the data we expect.
+            if (!result.candidates?.[0]?.content?.parts?.[0]?.text) {
+                throw new Error("Received an invalid response format from the API.");
+            }
+            
+            const jsonString = result.candidates[0].content.parts[0].text;
+            return JSON.parse(jsonString);
+        };
+
+        /**
+         * Renders the analysis results on the page.
+         * @param {object} analysis - The analysis object from the API.
+         */
+        const displayResults = (analysis) => {
+            if (!analysis || typeof analysis !== 'object' || !analysis.sentiment || !analysis.summary) {
+                showError("The analysis returned incomplete data. Please try a different text.");
+                return;
+            }
+
+            updateSentimentDisplay(analysis.sentiment);
+            updateConfidenceDisplay(analysis.confidence, analysis.sentiment);
+            summaryResult.textContent = analysis.summary;
+
+            resultsContainer.classList.remove('hidden');
+        };
+
+        /**
+         * Updates the sentiment card with the correct text and color.
+         * @param {string} sentiment - The sentiment string ("Positive", "Negative", "Neutral").
+         */
+        const updateSentimentDisplay = (sentiment) => {
+            sentimentResult.textContent = sentiment;
+            let sentimentColorClass = 'text-yellow-600 bg-yellow-50'; // Default to Neutral
+
+            if (sentiment.toLowerCase() === 'positive') {
+                sentimentColorClass = 'text-green-600 bg-green-50';
+            } else if (sentiment.toLowerCase() === 'negative') {
+                sentimentColorClass = 'text-red-600 bg-red-50';
+            }
+            sentimentCard.className = `p-4 rounded-lg ${sentimentColorClass}`;
+        };
+
+        /**
+         * Updates the confidence progress bar and text.
+         * @param {number} confidence - A value between 0 and 1.
+         * @param {string} sentiment - The sentiment string, used for coloring the bar.
+         */
+        const updateConfidenceDisplay = (confidence = 0, sentiment) => {
+            const confidencePercentage = (confidence * 100).toFixed(1);
+            
+            let confidenceColorClass = 'bg-yellow-500'; // Default
+            if (sentiment.toLowerCase() === 'positive') {
+                confidenceColorClass = 'bg-green-500';
+            } else if (sentiment.toLowerCase() === 'negative') {
+                confidenceColorClass = 'bg-red-500';
+            }
+            
+            confidenceBar.style.width = `${confidencePercentage}%`;
+            confidenceBar.className = `h-4 rounded-full transition-all duration-500 ${confidenceColorClass}`;
+            confidenceText.textContent = `${confidencePercentage}% Confidence`;
+        };
+
+        // Attach the main event listener to the button.
+        analyzeBtn.addEventListener('click', handleAnalysis);
+    </script>
+</body>
+</html>
+
+
